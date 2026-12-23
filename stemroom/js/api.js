@@ -24,6 +24,9 @@ export const api = {
   upload: (p, form) => request('POST', p, form, true),
 };
 
+/** Move past one performance; ignored if someone else already skipped it. */
+export const skipSong = (entryId) => api.post('/api/transport', { action: 'next', entryId }).catch((e) => toast(e.message, true));
+
 // ---------------------------------------------------------------- live room
 
 export const bus = new EventTarget();

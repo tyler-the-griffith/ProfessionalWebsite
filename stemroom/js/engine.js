@@ -42,7 +42,9 @@ export class Engine extends EventTarget {
 
   async init() {
     if (this.ctx) return;
-    const ctx = new AudioContext({ latencyHint: 'playback' });
+    // Enough buffer to ride out a busy computer while the key or speed is changed, without making
+    // the controls feel slow. time() allows for the delay.
+    const ctx = new AudioContext({ latencyHint: 0.1 });
     this.ctx = ctx;
     this.master = ctx.createGain();
     const limiter = ctx.createDynamicsCompressor();
@@ -194,7 +196,7 @@ export class Engine extends EventTarget {
   time() {
     if (!this.node) return 0;
     let t = this._t;
-    if (this.playing) t += (this.ctx.currentTime - this._tAt) * this.rate;
+    if (this.playing) t += (this.ctx.currentTime - this._tAt - (this.ctx.outputLatency || this.ctx.baseLatency || 0)) * this.rate;
     if (this.loop && t >= this.loop[1]) t = this.loop[0] + ((t - this.loop[0]) % (this.loop[1] - this.loop[0]));
     return Math.max(0, Math.min(this.duration, t));
   }

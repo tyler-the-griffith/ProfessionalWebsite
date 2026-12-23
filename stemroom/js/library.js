@@ -1,8 +1,11 @@
 import { html, useState, useEffect, useRef } from './lib.js';
 import { api, bus, useBus, toast } from './api.js';
 import { Icon, Thumb } from './ui.js';
+import { usePerson, NameForm, closePerson } from './people.js';
 
-export function currentCollection() { try { return localStorage.getItem('stemroom.collection') || ''; } catch { return ''; } }
+const MINE = 'mine';  // the personal list, shown beside the shared collections
+function savedView() { try { return localStorage.getItem('stemroom.collection') || ''; } catch { return ''; } }
+export function currentCollection() { const v = savedView(); return v === MINE ? '' : v; }
 export function Modal({ title, onClose, children }) {
   const ref = useRef();
   useEffect(() => {
@@ -63,7 +66,9 @@ export function ImportDialog() {
 
 export function LibraryView() {
   const [data,setData]=useState(null);
-  const [cid,setCid]=useState(currentCollection);
+  const {person,songs:mySongs,has,toggle}=usePerson();
+  const [view,setView]=useState(savedView);
+  const mine=view===MINE, cid=mine?'':view;
   const [members,setMembers]=useState([]);
   const [q,setQ]=useState('');
   const [status,setStatus]=useState('all');
@@ -89,14 +94,17 @@ export function LibraryView() {
   useEffect(()=>{ refresh();return ()=>{refreshId.current++;}; },[cid]);
   useBus('library',refresh,[cid]);
   useBus('song',refresh,[cid]);
-  const select=id=>{refreshId.current++;setCid(id);setChoices({});try{localStorage.setItem('stemroom.collection',id);}catch{}};
+  const select=id=>{refreshId.current++;setView(id);setChoices({});try{localStorage.setItem('stemroom.collection',id);}catch{}};
+  // Signing in or out changes the view; quietly reopening the same name does not.
+  const shownName=useRef(person?.name);
+  useBus('person',p=>{if(p?.name===shownName.current)return;shownName.current=p?.name;select(p?MINE:'');},[]);
   const run=async fn=>{if(busy)return;setBusy(true);try{await fn();await refresh();}catch(e){toast(e.message,true);}finally{setBusy(false);}};
   const collection=data?.collections.find(c=>c.id===cid);
   const songMap=new Map((data?.songs||[]).map(s=>[s.id,s]));
-  const songs=cid ? members.map(m=>songMap.get(m.songId)).filter(Boolean) : data?.songs||[];
+  const songs=mine ? mySongs.map(m=>songMap.get(m.songId)).filter(Boolean) : cid ? members.map(m=>songMap.get(m.songId)).filter(Boolean) : data?.songs||[];
   const shown=songs.filter(s=>`${s.title} ${s.artist}`.toLowerCase().includes(q.toLowerCase()) && (status==='all'||s.status===status||(status==='processing'&&s.status==='queued')));
   const mixFor=s=>choices[s.id] || members.find(m=>m.songId===s.id)?.mixId || s.defaultMixId;
-  const add=s=>run(async()=>{await api.post(`/api/library/${s.id}/queue`,{singers:who||'Someone',addedBy:'Host',mixId:mixFor(s)});toast(`${s.title} added to the queue`);});
+  const add=s=>run(async()=>{await api.post(`/api/library/${s.id}/queue`,{singers:who||person?.name||'Someone',addedBy:person?.name||'Host',mixId:mixFor(s)});toast(`${s.title} added to the queue`);});
   const move=(s,delta)=>run(async()=>{
     const ids=members.map(m=>m.songId),i=ids.indexOf(s.id),j=i+delta;
     if(j<0||j>=ids.length)return;
@@ -108,22 +116,26 @@ export function LibraryView() {
     setForm(null);select(c.id);
   });};
   return html`<section class="library stack" aria-label="Song library">
-    <div class="section-head"><div class="stack"><span class="eyebrow amber">Your library</span><h2>${collection?.name || 'All songs'}</h2></div>
+    <div class="section-head"><div class="stack"><span class="eyebrow amber">Your library</span><h2>${mine ? (person ? `${person.name}’s songs` : 'My songs') : collection?.name || 'All songs'}</h2></div>
       <button class="btn sm" onClick=${()=>{setForm('new');setName('');}}><${Icon} name="plus" size=${16}/>New collection</button></div>
     <div class="collection-tabs" role="group" aria-label="Collections">
-      <button class="btn sm" aria-pressed=${!cid} onClick=${()=>select('')}>All songs <span class="dim">${data?.songs.length||0}</span></button>
+      <button class="btn sm" aria-pressed=${mine} onClick=${()=>select(MINE)}><${Icon} name="user" size=${16}/>My songs ${person && html`<span class="dim">${mySongs.length}</span>`}</button>
+      <button class="btn sm" aria-pressed=${!view} onClick=${()=>select('')}>All songs <span class="dim">${data?.songs.length||0}</span></button>
       ${(data?.collections||[]).map(c=>html`<button class="btn sm" aria-pressed=${cid===c.id} onClick=${()=>select(c.id)}>${c.name} <span class="dim">${c.count}</span></button>`)}
     </div>
+    ${mine && (person ? html`<div class="row wrap" style="gap:8px"><span class="hint grow">Songs you add land here. Use My list on any song in All songs to keep it here too.</span>
+      <button class="btn ghost sm" onClick=${closePerson}>Not ${person.name}?</button></div>`
+      : html`<div class="card stack" style="gap:12px"><strong>Write your name to open your list</strong><${NameForm}/><span class="hint">Use the same name on any device to get back to it. There’s no password, so anyone who writes your name sees the same list.</span></div>`)}
     ${cid && html`<div class="row wrap" style="gap:8px"><span class="hint grow">Songs can belong to more than one collection.</span>
       <button class="btn ghost sm" onClick=${()=>{setName(collection.name);setForm('rename');}}>Rename</button>
       <button class="btn ghost sm" onClick=${()=>run(async()=>{const ids=data.collections.map(c=>c.id),i=ids.indexOf(cid);if(i>0){[ids[i-1],ids[i]]=[ids[i],ids[i-1]];await api.put('/api/collection-order',{ids});}})}>Move collection left</button>
       <button class="btn ghost sm" onClick=${()=>{if(confirm(`Delete “${collection.name}”? Its songs and mixes will stay in All songs.`))run(async()=>{await api.del(`/api/collections/${cid}`);select('');});}}>Delete collection</button></div>`}
-    <div class="library-filters"><label class="field sm grow"><${Icon} name="search" size=${18}/><input type="search" aria-label="Search library" placeholder="Search songs or artists" value=${q} onInput=${e=>setQ(e.target.value)}/></label>
+    ${(!mine || person) && html`<div class="library-filters"><label class="field sm grow"><${Icon} name="search" size=${18}/><input type="search" aria-label="Search library" placeholder="Search songs or artists" value=${q} onInput=${e=>setQ(e.target.value)}/></label>
       <select class="input" aria-label="Song status" value=${status} onChange=${e=>setStatus(e.target.value)}><option value="all">All statuses</option><option value="ready">Ready</option><option value="processing">Preparing</option><option value="error">Needs attention</option></select>
-      <input class="input" aria-label="Library singer names" placeholder="Who’s singing?" value=${who} onInput=${e=>setWho(e.target.value)}/></div>
+      <input class="input" aria-label="Library singer names" placeholder="Who’s singing?" value=${who} onInput=${e=>setWho(e.target.value)}/></div>`}
     ${error && html`<p class="pill err">${error}</p>`}
     ${!data && !error && html`<p class="muted">Loading your library…</p>`}
-    ${data && !shown.length && html`<div class="library-empty"><${Icon} name="music" size=${30}/><p>${cid?'This collection is ready for songs. Choose All songs and use Collections on any song to add it here.':'Your songs will appear here when you paste a link or upload a file.'}</p></div>`}
+    ${data && !shown.length && (!mine || person) && html`<div class="library-empty"><${Icon} name="music" size=${30}/><p>${mine?'Nothing here yet. Add a song above, or choose All songs and press My list on the ones you like.':cid?'This collection is ready for songs. Choose All songs and use Collections on any song to add it here.':'Your songs will appear here when you paste a link or upload a file.'}</p></div>`}
     <div class="song-grid">${shown.map((s,i)=>html`<article class="song-card" key=${s.id}>
       <a class="song-art" href=${`#/studio/${s.id}?mix=${mixFor(s)}`} aria-label=${`Open ${s.title} in Studio`}><${Thumb} src=${s.thumbnail}/><span class=${'song-status '+s.status}>${s.status==='ready'?'Ready':s.status==='error'?'Needs attention':'Preparing'}</span></a>
       <div class="song-card-body stack"><strong class="song-title">${s.title}</strong><span class="muted song-artist">${s.artist||'Unknown artist'}</span>
@@ -131,7 +143,7 @@ export function LibraryView() {
         ${s.replacementError && html`<span class="hint">Replacement failed. Original retained.</span>`}
         ${s.status==='error' && html`<span class="hint">${s.error}</span>`}
         <div class="row wrap" style="gap:6px"><button class="btn primary sm grow" disabled=${busy} onClick=${()=>add(s)}><${Icon} name="plus" size=${16}/>Queue</button><a class="btn sm" href=${`#/studio/${s.id}?mix=${mixFor(s)}`}>Studio</a></div>
-        <div class="row wrap" style="gap:6px"><button class="btn ghost sm" onClick=${()=>setManage(s)}>Collections${s.collections.length?` · ${s.collections.length}`:''}</button>
+        <div class="row wrap" style="gap:6px">${person && html`<button class="btn ghost sm" disabled=${busy} aria-pressed=${has(s.id)} aria-label=${has(s.id)?`Remove ${s.title} from my list`:`Add ${s.title} to my list`} onClick=${()=>run(()=>toggle(s.id))}><${Icon} name=${has(s.id)?'check':'plus'} size=${16}/>My list</button>`}<button class="btn ghost sm" onClick=${()=>setManage(s)}>Collections${s.collections.length?` · ${s.collections.length}`:''}</button>
           ${s.status==='error' && html`<button class="btn ghost sm" disabled=${busy} onClick=${()=>run(()=>api.post(`/api/songs/${s.id}/retry`))}>Retry</button>`}
           ${cid && html`<button class="icon-btn" aria-label=${`Move ${s.title} earlier`} disabled=${busy||members[0]?.songId===s.id} onClick=${()=>move(s,-1)}><${Icon} name="up" size=${16}/></button><button class="btn ghost sm" disabled=${busy} onClick=${()=>run(()=>api.del(`/api/collections/${cid}/songs/${s.id}`))}>Remove</button>`}
         </div>

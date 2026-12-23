@@ -1,6 +1,6 @@
 // The big screen: plays the current song and shows the lyrics. Every other device is a remote.
 import { html, useState, useEffect, useRef, useMemo, fmtTime, fmtKey, singersLabel, clamp, SINGER_COLORS } from '../lib.js';
-import { api, useRoom, useBus, send, toast, clientId, bus } from '../api.js';
+import { api, skipSong, useRoom, useBus, send, toast, clientId, bus } from '../api.js';
 import { Engine, computeGains, playableStems } from '../engine.js';
 import { LyricsView, activeLine } from '../lyrics.js';
 import { Icon, Stepper, QR, Avatar, Thumb } from '../ui.js';
@@ -30,7 +30,7 @@ function Splash({ room, entry, song, phase, loadPct, countdown, onStart }) {
       <span class="pill err" style="white-space: normal; max-width: 640px">Couldn't prepare this song: ${song.error}</span>
       <div class="row" style="gap: 10px">
         <button class="btn primary" type="button" onClick=${() => api.post(`/api/songs/${entry.songId}/retry`)}><${Icon} name="replay" size=${18} />Try again</button>
-        <button class="btn" type="button" onClick=${() => api.post('/api/transport', { action: 'next' })}>Skip to next singer</button>
+        <button class="btn" type="button" onClick=${() => skipSong(entry.id)}>Skip to next singer</button>
       </div></div>`;
   }
   else if (phase === 'preparing') {
@@ -304,7 +304,7 @@ export function StageView({ active }) {
           <${Icon} name="users" size=${18} />Backing vocals ${entry.backing === false ? 'off' : 'on'}</button>`}
         <span class="divider"></span>
         <a class="btn ghost" href=${`#/studio/${entry.songId}?entry=${entry.id}`}><${Icon} name="sliders" size=${18} />Studio</a>
-        <button class="btn" type="button" onClick=${() => api.post('/api/transport', { action: 'next' })}>Next singer<${Icon} name="next" size=${18} /></button>
+        <button class="btn" type="button" onClick=${() => skipSong(entry.id)}>Next singer<${Icon} name="next" size=${18} /></button>
       </section>
     </div>`}
 

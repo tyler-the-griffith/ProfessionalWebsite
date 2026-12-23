@@ -34,6 +34,11 @@ function registerWorkletProcessor(Module, audioNodeKey) {
 			
 			this.timeIntervalSamples = sampleRate*0.1;
 			this.timeIntervalCounter = 0;
+			this.directGain = 1; // 1 = stored audio untouched, 0 = stretcher
+			this.directPosition = null;
+			this.streamEnd = null; // next input sample the stretcher expects; null = seek first
+			this.playing = false;
+			this.warmUp = 0;
 			
 			this.timeMap = [{
 				active: false,
@@ -232,7 +237,88 @@ function registerWorkletProcessor(Module, audioNodeKey) {
 			}
 		}
 
+		/* Stemroom addition (not in the upstream release): at rate 1 with no pitch change, stored
+		   buffers are copied straight to the output. The stretcher would colour the sound and costs
+		   enough CPU with 16+ channels to miss the audio deadline. Key and speed changes warm the
+		   stretcher up first and then cross-fade to it. */
+		readBuffers(c, position, target, from, to) {
+			// Adds samples at an integer position, scaled by a linear gain ramp.
+			let n = target.length, start = this.audioBuffersStart;
+			for (let audioBuffer of this.audioBuffers) {
+				let source = audioBuffer[c%audioBuffer.length], offset = position - start;
+				let first = Math.max(0, -offset), last = Math.min(n, source.length - offset);
+				if (from === 1 && to === 1) {
+					for (let i = first; i < last; ++i) target[i] += source[offset + i];
+				} else {
+					for (let i = first; i < last; ++i) target[i] += source[offset + i]*(from + (to - from)*i/n);
+				}
+				start += source.length;
+			}
+		}
+		renderDirect(output, position, from, to) {
+			// Continues from the last block; a seek, loop, start or stop gets a one-block cross-fade.
+			let n = output[0].length, last = this.directPosition;
+			if (position !== null && last !== null && Math.abs(position - last) <= 2) position = last;
+			output.forEach((channel, c) => {
+				if (position === last) {
+					if (position !== null) this.readBuffers(c, position, channel, from, to);
+				} else {
+					if (last !== null) this.readBuffers(c, last, channel, from, 0);
+					if (position !== null) this.readBuffers(c, position, channel, 0, to);
+				}
+			});
+			this.directPosition = position === null ? null : position + n;
+		}
 		process(inputList, outputList, parameters) {
+			let output = outputList[0];
+			if (!this.wasmReady || !output?.length || inputList[0]?.length) return this.stretch(inputList, outputList);
+			while (this.timeMap.length > 1 && this.timeMap[1].output <= currentTime) this.timeMap.shift();
+			let segment = this.timeMap[0], blockSize = output[0].length;
+			if (!segment.active) {
+				this.playing = false;
+				if (this.directGain < 1) return this.stretch(inputList, outputList);
+				this.renderDirect(output, null, 1, 1);
+				return true;
+			}
+			let plain = segment.rate === 1 && !segment.semitones && !segment.formantSemitones;
+			if (!this.playing) { // starting: nothing to blend from
+				this.playing = true;
+				this.directGain = plain ? 1 : 0;
+				this.warmUp = 0;
+				if (!plain) this.directPosition = null;
+			}
+			let time = segment.input + (currentTime - segment.output)*segment.rate;
+			let loopLength = segment.loopEnd - segment.loopStart;
+			if (loopLength > 0 && time >= segment.loopEnd) {
+				segment.input -= loopLength;
+				time -= loopLength;
+			}
+			let position = Math.round(time*sampleRate), from = this.directGain;
+			if (plain) {
+				this.warmUp = 0;
+				this.directGain = Math.min(1, from + blockSize/1536);
+			} else if (from > 0) {
+				this.warmUp += blockSize;
+				if (this.warmUp > this.bufferLength) this.directGain = Math.max(0, from - blockSize/1536);
+			}
+			if (from < 1 || !plain) {
+				this.stretch(inputList, outputList);
+				let to = this.directGain;
+				if (from > 0 || to > 0) output.forEach(channel => {
+					for (let i = 0; i < blockSize; ++i) channel[i] *= 1 - (from + (to - from)*i/blockSize);
+				});
+			}
+			if (from > 0 || this.directGain > 0) this.renderDirect(output, position, from, this.directGain);
+			else this.directPosition = null;
+			this.timeIntervalCounter -= blockSize;
+			if (this.timeIntervalCounter <= 0) {
+				this.timeIntervalCounter = this.timeIntervalSamples;
+				this.port.postMessage(['time', time]);
+			}
+			return true;
+		}
+
+		stretch(inputList, outputList) {
 			if (!this.wasmReady) {
 				outputList.forEach(output => {
 					output.forEach(channel => {
@@ -243,6 +329,8 @@ function registerWorkletProcessor(Module, audioNodeKey) {
 			}
 			if (!outputList[0]?.length) return false;
 
+			if (this.stretchedAt !== currentFrame) this.streamEnd = null; // it was idle: its history is stale
+			this.stretchedAt = currentFrame + (outputList[0][0]?.length || 128);
 			let outputTime = currentTime + this.outputLatencySeconds;
 			while (this.timeMap.length > 1 && this.timeMap[1].output <= outputTime) {
 				this.timeMap.shift();
@@ -265,6 +353,7 @@ function registerWorkletProcessor(Module, audioNodeKey) {
 			// Buffer list (one per channel)
 			let inputs = inputList[0];
 			if (!currentMapSegment.active) {
+				this.streamEnd = null;
 				outputList[0].forEach((_, c) => {
 					let channelBuffer = inputs[c%inputs.length];
 					let buffer = new Float32Array(memory, this.buffersIn[c], outputBlockSize);
@@ -295,6 +384,20 @@ function registerWorkletProcessor(Module, audioNodeKey) {
 				inputTime += this.inputLatencySeconds;
 				let inputSamplesEnd = Math.round(inputTime*sampleRate);
 
+				/* Stemroom addition: while playback is continuous, feed only the new input. Upstream
+				   re-seeks for every 128-sample block, which copies the whole history and makes the
+				   stretcher analyse it twice. */
+				let fresh = this.streamEnd === null ? -1 : inputSamplesEnd - this.streamEnd;
+				if (fresh >= 0 && fresh <= outputBlockSize*4) {
+					outputList[0].forEach((_, c) => {
+						let buffer = new Float32Array(memory, this.buffersIn[c], fresh);
+						buffer.fill(0);
+						this.readBuffers(c, this.streamEnd, buffer, 1, 1);
+					});
+					this.streamEnd = inputSamplesEnd;
+					wasmModule._process(fresh, outputBlockSize);
+				} else {
+				this.streamEnd = inputSamplesEnd;
 				// Fill the buffer with previous input
 				let buffers = outputList[0].map((_, c) => new Float32Array(memory, this.buffersIn[c], this.bufferLength));
 
@@ -330,14 +433,8 @@ function registerWorkletProcessor(Module, audioNodeKey) {
 					buffers.forEach(buffer => buffer.subarray(blockSamples).fill(0));
 				}
 
-				// constantly seeking, so we don't have to worry about the input buffers needing to be a rate-dependent size
 				wasmModule._seek(this.bufferLength, currentMapSegment.rate);
 				wasmModule._process(0, outputBlockSize);
-
-				this.timeIntervalCounter -= outputBlockSize;
-				if (this.timeIntervalCounter <= 0) {
-					this.timeIntervalCounter = this.timeIntervalSamples;
-					this.port.postMessage(['time', inputTime]);
 				}
 			}
 			

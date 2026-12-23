@@ -3,6 +3,7 @@ import { html, useState, useRef, isUrl, fmtTime } from '../lib.js';
 import { api, toast } from '../api.js';
 import { Icon } from '../ui.js';
 import { finishImport, currentCollection } from '../library.js';
+import { savedPerson } from '../people.js';
 
 export async function uploadFile(file, singers, addedBy) {
   const fd = new FormData();
@@ -11,6 +12,7 @@ export async function uploadFile(file, singers, addedBy) {
   fd.append('addedBy', addedBy || '');
   toast(`Uploading ${file.name}…`);
   fd.append('collectionId', currentCollection());
+  fd.append('personId', savedPerson()?.id || '');
   const result = await finishImport(await api.upload('/api/upload', fd));
   if (!result.cancelled) toast(result.replacement ? 'Preparing replacement. Your original is still available.' : 'Added to the queue');
 }
@@ -25,7 +27,7 @@ export function AddSong({ addedBy = 'Host', compact = false, onAdded }) {
   const add = async (body) => {
     setBusy(true);
     try {
-      const result = await finishImport(await api.post('/api/queue', { ...body, singers: singers || addedBy, addedBy, collectionId: currentCollection() }));
+      const result = await finishImport(await api.post('/api/queue', { ...body, singers: singers || addedBy, addedBy, collectionId: currentCollection(), personId: savedPerson()?.id }));
       if (result.cancelled) return;
       toast(result.replacement ? 'Preparing replacement. Your original is still available.' : 'Added to the queue');
       setText('');

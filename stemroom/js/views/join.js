@@ -1,22 +1,21 @@
 // Guests' phones: say who you are, add songs, see when you're up.
-import { html, useState, singersLabel } from '../lib.js';
-import { useRoom, guestName, setGuestName } from '../api.js';
+import { html, singersLabel } from '../lib.js';
+import { useRoom } from '../api.js';
+import { usePerson, NameForm, MySongs, closePerson } from '../people.js';
 import { Logo, Avatars, Thumb } from '../ui.js';
 import { AddSong } from './add.js';
 
 export function JoinView() {
   const { room } = useRoom();
-  const [name, setName] = useState(guestName());
-  const [draft, setDraft] = useState('');
+  const { person } = usePerson();
+  const name = person?.name;
 
   if (!name) {
     return html`<main class="guest">
       <div class="row" style="gap: 10px"><${Logo} /><span class="display" style="font-size: 22px; font-weight: 700">Stemroom</span></div>
       <h1>Join the party</h1>
-      <form class="stack" style="gap: 12px" onSubmit=${(e) => { e.preventDefault(); if (draft.trim()) { setGuestName(draft.trim()); setName(draft.trim()); } }}>
-        <label class="field accent"><input aria-label="Your name" placeholder="Your name" value=${draft} onInput=${(e) => setDraft(e.target.value)} autoFocus /></label>
-        <button class="btn primary lg" type="submit" disabled=${!draft.trim()}>Let's sing</button>
-      </form>
+      <${NameForm} button="Let's sing" autoFocus />
+      <span class="hint">Your name opens your own song list. Use the same name next time to find it again.</span>
     </main>`;
   }
 
@@ -29,12 +28,13 @@ export function JoinView() {
   return html`<main class="guest">
     <div class="row" style="justify-content: space-between">
       <div class="row" style="gap: 10px"><${Logo} /><span class="display" style="font-size: 22px; font-weight: 700">Stemroom</span></div>
-      <button class="btn ghost sm" type="button" onClick=${() => { setGuestName(''); setName(''); }}>Not ${name}?</button>
+      <button class="btn ghost sm" type="button" onClick=${closePerson}>Not ${name}?</button>
     </div>
     <h1>${myNext >= 0 ? (myNext === 0 ? 'You\'re up next!' : `You're ${myNext + 1} songs away`) : `Hi ${name}, what will you sing?`}</h1>
     <section class="card stack" style="gap: 16px; padding: 18px">
-      <${AddSong} addedBy=${name} compact />
+      <${AddSong} key=${name} addedBy=${name} compact />
     </section>
+    <${MySongs} />
     ${cur && html`<section class="card tight row" style="gap: 14px">
       <${Thumb} src=${songs[cur.songId]?.thumbnail} sm />
       <div class="stack grow" style="gap: 2px">

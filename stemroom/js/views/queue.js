@@ -1,7 +1,8 @@
 import { LibraryView } from '../library.js';
+import { usePerson, savedPerson } from '../people.js';
 // Host home: add songs, watch them get ready, run the queue, remote-control the stage.
 import { html, useState, useEffect, useRef, fmtTime, fmtKey, singersLabel, clamp } from '../lib.js';
-import { api, useRoom, toast, livePosition } from '../api.js';
+import { api, skipSong, useRoom, toast, livePosition } from '../api.js';
 import { Icon, TopBar, Avatars, Switch, Stepper, QR, Thumb, useClickOutside } from '../ui.js';
 import { AddSong, uploadFile } from './add.js';
 
@@ -74,7 +75,8 @@ function QueueRow({ entry, index, room, drag, current = false }) {
       <span class="chip" style="min-width: 64px; justify-content: center">Key ${fmtKey(entry.key)}</span>
       <button class="icon-btn ghost" type="button" aria-label="Raise key" onClick=${() => setKey(entry.key + 1)}><${Icon} name="plus" size=${16} /></button>
     </span>
-    <span class="status">${current ? html`<span class="stack current-label"><span class="pill live">Current song</span><span class="hint">Fixed at 0</span></span>` : html`<${StatusCell} song=${song} job=${job} />`}</span>
+    <span class="status">${current ? html`<span class="stack current-label"><span class="pill live">Current song</span></span>` : html`<${StatusCell} song=${song} job=${job} />`}</span>
+    ${current && html`<button class="btn sm" type="button" aria-label=${`Skip ${song.title || 'the current song'}`} onClick=${() => skipSong(entry.id)}>Skip<${Icon} name="next" size=${16} /></button>`}
     ${!current && html`<span style="position: relative">
       <button class="icon-btn ghost" type="button" aria-label=${`More options for ${song.title || 'this song'}`} aria-expanded=${menu} onClick=${() => setMenu(!menu)}><${Icon} name="more" /></button>
       ${menu && html`<${RowMenu} entry=${entry} song=${song} onClose=${() => setMenu(false)} onEditSingers=${() => setEditing(true)} />`}
@@ -154,7 +156,7 @@ function StageCard({ room }) {
         <button class="icon-btn play" style="background: var(--maroon); color: var(--cream)" type="button" aria-label=${st.status === 'playing' ? 'Pause' : 'Play'}
           onClick=${() => api.post('/api/transport', { action: 'toggle' })}><${Icon} name=${st.status === 'playing' ? 'pause' : 'play'} /></button>
         <button class="icon-btn" type="button" aria-label="Replay the last line" onClick=${() => api.post('/api/transport', { action: 'replayLine' })}><${Icon} name="replay" /></button>
-        <button class="btn line grow" type="button" onClick=${() => api.post('/api/transport', { action: 'next' })}>Next singer<${Icon} name="next" size=${18} /></button>
+        <button class="btn line grow" type="button" onClick=${() => skipSong(e.id)}>Next singer<${Icon} name="next" size=${18} /></button>
       </div>
       <div class="stack" style="gap: 4px">
         <div class="kv"><label for="cta-guide">Guide vocal</label><span class="mono" style="font-size: 13px">${Math.round(e.guide * 100)}%</span></div>
@@ -223,6 +225,7 @@ function SettingsCard({ settings }) {
 export function QueueView() {
   const { room } = useRoom();
   const [dropping, setDropping] = useState(false);
+  const { person } = usePerson();
   const drag = useDragOrder(room?.queue || []);
 
   useEffect(() => {
@@ -236,7 +239,7 @@ export function QueueView() {
       e.preventDefault();
       depth = 0; setDropping(false);
       const f = e.dataTransfer.files?.[0];
-      if (f) uploadFile(f, prompt('Who\'s singing this one?') || 'Someone', 'Host').catch((err) => toast(err.message, true));
+      if (f) uploadFile(f, prompt('Who\'s singing this one?', savedPerson()?.name || '') || 'Someone', savedPerson()?.name || 'Host').catch((err) => toast(err.message, true));
     };
     addEventListener('dragenter', enter); addEventListener('dragleave', leave);
     addEventListener('dragover', over); addEventListener('drop', drop);
@@ -256,7 +259,7 @@ export function QueueView() {
         <section class="card lg hero stack" style="gap: 20px">
           <h1>What are we singing?</h1>
           <p>Paste a YouTube link, search, or drop in a song. We split it into vocals, drums, bass and the rest, and line up the lyrics for the big screen.</p>
-          <${AddSong} addedBy="Host" />
+          <${AddSong} addedBy=${person?.name || 'Host'} />
         </section>
         <${Preparing} room=${room} />
         <section class="stack" style="gap: 14px">

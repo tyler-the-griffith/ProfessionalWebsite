@@ -535,3 +535,7 @@ body { padding-top: var(--shell-height); }
 .spec-legend button { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface-2); color: var(--text-2); font-size: 13px; font-weight: 600; cursor: pointer; }
 .spec-legend button[aria-pressed="true"] { border-color: var(--amber); color: var(--text); background: var(--amber-soft); }
 .spec-legend button.off { opacity: .5; }
+
+/* ---------------------------------------------------------------- personal lists */
+.name-form { display: flex; flex-wrap: wrap; gap: 10px; margin: 0; }
+.name-form .field { flex: 1 1 200px; }
