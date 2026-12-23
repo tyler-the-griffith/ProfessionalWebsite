@@ -1,0 +1,3 @@
+# The site was built here before it moved to the main address. Every old link still works: the browser carries the
+# part after # along by itself (…/new-version-wip/#p-stemroom opens …/#p-stemroom).
+RedirectMatch 301 ^/new-version-wip(?:/(.*))?$ https://tylergriffith.us/$1

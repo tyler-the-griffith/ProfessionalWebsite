@@ -1,3 +1,12 @@
 # Written over SSH by Stemroom's tunnel service; public runtime discovery only.
 /stemroom/backend.json
 /stemroom/.backend.json.tmp
+
+# The current site. Published here by portfolio-site (npm run publish -- main --yes), never from this repo.
+/index.html
+/content.json
+/.htaccess
+/core/
+/themes/
+/lib/
+/content/
